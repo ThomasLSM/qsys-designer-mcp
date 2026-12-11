@@ -34,6 +34,33 @@ static class Q
         // WPF pack://application resources must resolve against Designer's exe
         if (System.Windows.Application.Current == null) new System.Windows.Application();
         typeof(System.Windows.Application).GetField("_resourceAssembly", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, Asm);
+        LoadExtensions();
+    }
+
+    // Designer registers its built-in "extension" devices (Attero Tech *.qplug) at startup; without them
+    // Inventory.Extension._Attach throws NullReferenceException on any design that contains one.
+    // ExtensionManager.Init() can't be used: it looks next to the helper exe, not Designer.
+    static void LoadExtensions()
+    {
+        var mgr = Asm.GetType("QSC.QSys.Design.Inventory.ExtensionManager");
+        var dir = Path.Combine(DesignerDir, "extensions");
+        if (mgr == null || !Directory.Exists(dir)) return;
+        var add = mgr.GetMethod("AddExtension", All);
+        if (add == null) return;
+        // C# 5 only below: Designer 9.x compiles this file with the .NET Framework csc
+        var allProp = mgr.GetProperty("AllExtensions", All);
+        var known = allProp == null ? null : (IDictionary)allProp.GetValue(null, null);
+        if (known != null && known.Count > 0) return;
+        foreach (var f in Directory.GetFiles(dir, "*.qplug"))
+        {
+            try { add.Invoke(null, new object[] { new FileInfo(f) }); }
+            catch (Exception ex) { Console.WriteLine("extension skipped " + Path.GetFileName(f) + ": " + (ex.InnerException ?? ex).Message); }
+        }
+        // Designer rebuilds the component catalog after loading extensions
+        var catalog = Asm.GetType("QSC.QSysComponents.Catalog") ?? AppDomain.CurrentDomain.GetAssemblies()
+            .Select(a => a.GetType("QSC.QSysComponents.Catalog")).FirstOrDefault(t => t != null);
+        var init = catalog == null ? null : catalog.GetMethod("Init", All, null, Type.EmptyTypes, null);
+        if (init != null) init.Invoke(null, null);
     }
 
     public static int Guard(Func<int> body)
