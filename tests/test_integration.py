@@ -49,3 +49,5 @@ EXT_DESIGN = os.environ.get("QSYS_EXTENSION_DESIGN")
 def test_design_with_attero_extension_reads_back():
     d = designs.read(EXT_DESIGN)
     assert any(i["type"] == "Extension" for i in d["inventory"])
+    if os.environ.get("QSYS_EXTENSION_DESIGN_HAS_UCI_SCRIPT"):  # UCI Lua comes from the panel's Controller component
+        assert any(u.get("script") for u in d["ucis"])

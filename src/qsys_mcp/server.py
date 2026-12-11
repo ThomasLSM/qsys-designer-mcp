@@ -175,7 +175,7 @@ def build_design(spec: dict, path: str, overwrite: bool = False, designer_versio
 @tool(READ_ONLY)
 def read_design(path: str, components: list[str] | None = None, sections: list[str] | None = None) -> dict:
     """Read a saved .qsys back: core, USB, inventory, pages, every component (class, name, Script Access,
-    properties, stored values with positions, pins), wires and UCIs. Uses the Designer version that
+    properties, stored values with positions, pins), wires and UCIs (pages, elements and the UCI Lua script). Uses the Designer version that
     saved the file. Filter with components=[names] and sections (any of properties, values, pins,
     wires, ucis) for big designs. Works on any design, not only ones built here."""
     d = designs.read(path)
