@@ -1,6 +1,7 @@
 """Builds, reads back and checks the boardroom example with every installed Designer version.
 Skipped when Designer isn't installed (e.g. on CI). Nothing outside pytest's tmp_path is written."""
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -38,3 +39,15 @@ def test_probe_unknown_class_is_reported_not_fatal():
     out = headless.run({"command": "probe", "classes": [{"class": "gain"}, {"class": "no_such_block"}], "placeables": False})
     assert "pins" in out["classes"][0]
     assert "unknown device class" in out["classes"][1]["error"]
+
+
+EXT_DESIGN = os.environ.get("QSYS_EXTENSION_DESIGN")
+
+
+# build_design can't create Attero Tech (Inventory.Extension) items, so this reads a real design that has one
+@pytest.mark.skipif(not (INSTALLS and EXT_DESIGN), reason="set QSYS_EXTENSION_DESIGN to a .qsys with an Attero Tech device")
+def test_design_with_attero_extension_reads_back():
+    d = designs.read(EXT_DESIGN)
+    assert any(i["type"] == "Extension" for i in d["inventory"])
+    if os.environ.get("QSYS_EXTENSION_DESIGN_HAS_UCI_SCRIPT"):  # UCI Lua comes from the panel's Controller component
+        assert any(u.get("script") for u in d["ucis"])

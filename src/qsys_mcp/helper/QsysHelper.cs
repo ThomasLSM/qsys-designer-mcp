@@ -742,7 +742,15 @@ static class QsysHelper
                 }
                 pagesJ.Add(new JObject { { "name", Convert.ToString(Q.Get(pg, "Title")) }, { "elements", els } });
             }
-            ucis.Add(new JObject { { "name", Convert.ToString(Q.Get(panel, "Title")) }, { "pages", pagesJ } });
+            var uo = new JObject { { "name", Convert.ToString(Q.Get(panel, "Title")) }, { "pages", pagesJ } };
+            // a UCI's Lua script lives in its hidden Controller component (a script component), property "code"
+            var ctrl = Q.TryGet(panel, "Controller");
+            if (ctrl != null)
+            {
+                var code = Q.Props(ctrl).Where(t => t.Item1 == "code").Select(t => t.Item2).FirstOrDefault();
+                if (!string.IsNullOrEmpty(code)) uo["script"] = code;
+            }
+            ucis.Add(uo);
         }
         res["ucis"] = ucis;
         return res;
