@@ -412,6 +412,13 @@ static class QsysHelper
             var wire = Activator.CreateInstance(Q.T("QSC.QSys.Design.Wire"), true);
             Q.Set(wire, "PinA", a);
             Q.Set(wire, "PinB", b);
+            // as Designer's WireTool.CreateWire: pins list their wires, else wires don't follow moved blocks
+            foreach (var pin in new[] { a, b })
+            {
+                var set = Q.Get(pin, "Wires");
+                set.GetType().GetMethods().First(m => m.Name == "Add" && m.GetParameters().Length == 1
+                    && m.GetParameters()[0].ParameterType.IsInstanceOfType(wire)).Invoke(set, new[] { wire });
+            }
             Q.Call(Q.L(Q.Get(pages[pa], "Layers"))[0], "AddChild", wire);
             wireCount++;
         }
