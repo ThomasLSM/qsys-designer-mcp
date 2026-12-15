@@ -9,6 +9,8 @@ from __future__ import annotations
 import copy
 import os
 import re
+import shutil
+import tempfile
 from collections import deque
 from pathlib import Path
 
@@ -96,6 +98,8 @@ def build(spec: dict, path: str, overwrite: bool = False, designer_version: str 
     if problems:
         raise SpecError("spec problems:\n- " + "\n- ".join(problems))
     inst = headless.pick(designer_version)
+    if not headless.can_build(inst):
+        raise SpecError(f"Designer {inst.version} can read designs but not build them; pass designer_version='9.13' or newer.")
     res = headless.run({"command": "build", "path": path, "overwrite": overwrite, "spec": prepared,
                         "positions": headless.load_positions(inst)}, inst)
     sources: dict[str, int] = {}
@@ -112,12 +116,21 @@ def build(spec: dict, path: str, overwrite: bool = False, designer_version: str 
     return res
 
 
+# Designer 9.x (.NET Framework) fails on paths of 260+ characters; longer paths are read from a copy
+DIRECT_PATH_MAX = 240
+
+
 def read(path: str, designer_version: str | None = None) -> dict:
     path = os.path.abspath(path)
     if not os.path.isfile(path):
         raise FileNotFoundError(path)
     inst = headless.pick(designer_version, for_file=path)
-    out = headless.run({"command": "read", "path": path}, inst)
+    if len(path) < DIRECT_PATH_MAX:
+        out = headless.run({"command": "read", "path": path}, inst)
+    else:
+        with tempfile.TemporaryDirectory(prefix="qsys-read-") as tmp:
+            out = headless.run({"command": "read", "path": shutil.copy(path, os.path.join(tmp, "design.qsys"))}, inst)
+        out["path"] = path
     out["saved_by"] = headless.file_designer_version(path)
     return out
 

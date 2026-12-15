@@ -73,9 +73,8 @@ static class QsysHelper
 
     static object NewDocument(string path, out object manager)
     {
-        var fio = Q.T("QSC.QSys.Design.FileIO");
         var doc = Activator.CreateInstance(Q.T("QSC.QSys.Design.Document"), true);
-        Q.Call(fio, "InitRoot", doc, path, false);
+        Q.InitRoot(doc, path);
         var mgrField = Q.T("QSC.QSys.App").GetField("Manager", Q.All);
         manager = mgrField.GetValue(null);
         if (manager == null) { manager = Activator.CreateInstance(Q.T("QSC.QSys.Design.Manager"), true); mgrField.SetValue(null, manager); }
@@ -301,7 +300,9 @@ static class QsysHelper
         var cache = req["positions"] as JArray ?? new JArray();   // calibrated: [{class, control, min, max, value, position}]
         object manager;
         var doc = NewDocument(path, out manager);
-        Q.Call(manager, "StartOperation");
+        // Designer 9.0 has no StartOperation: its operations start implicitly
+        var start = manager.GetType().GetMethod("StartOperation", Q.All, null, Type.EmptyTypes, null);
+        if (start != null) start.Invoke(manager, null);
         var core = Q.Get(doc, "Core");
         var warnings = new JArray();
         var valuesOut = new JArray();
@@ -411,6 +412,13 @@ static class QsysHelper
             var wire = Activator.CreateInstance(Q.T("QSC.QSys.Design.Wire"), true);
             Q.Set(wire, "PinA", a);
             Q.Set(wire, "PinB", b);
+            // as Designer's WireTool.CreateWire: pins list their wires, else wires don't follow moved blocks
+            foreach (var pin in new[] { a, b })
+            {
+                var set = Q.Get(pin, "Wires");
+                set.GetType().GetMethods().First(m => m.Name == "Add" && m.GetParameters().Length == 1
+                    && m.GetParameters()[0].ParameterType.IsInstanceOfType(wire)).Invoke(set, new[] { wire });
+            }
             Q.Call(Q.L(Q.Get(pages[pa], "Layers"))[0], "AddChild", wire);
             wireCount++;
         }
@@ -684,8 +692,9 @@ static class QsysHelper
         var compsOut = new JArray();
         foreach (var c in comps)
         {
+            var access = Q.TryGet(c, "ScriptAccess");   // absent in Designer 9.0: reported as null
             var o = new JObject { { "name", NameOf(c) }, { "class", (string)Q.Get(c, "ClassName") }, { "label", Convert.ToString(Q.Get(c, "Label")) },
-                { "page", pageOf[c] }, { "script_access", Q.Get(c, "ScriptAccess").ToString() } };
+                { "page", pageOf[c] }, { "script_access", access == null ? null : access.ToString() } };
             var pos = (System.Windows.Point)Q.Get(c, "Position");
             o["x"] = pos.X; o["y"] = pos.Y;
             o["properties"] = Props(c);

@@ -118,6 +118,9 @@ def check_setup() -> dict:
             step = "info"
             info = headless.run({"command": "info"}, inst, timeout=120)
             v["core_models"] = len(info.get("core_models", []))
+            if not headless.can_build(inst):
+                v.update(ok=True, note="read only: used to open designs older than 9.0; build with 9.13 or newer")
+                continue
             with tempfile.TemporaryDirectory(prefix="qsys-mcp-check-") as tmp:
                 out = os.path.join(tmp, "check.qsys")
                 step = "build"

@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -20,6 +21,9 @@ from pathlib import Path
 
 CSC = Path(os.environ.get("WINDIR", r"C:\Windows")) / r"Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 HELPER_SOURCES = ("QCommon.cs", "QsysHelper.cs")
+# shortcut: only the framework assemblies known to be overridden by a Designer version; add a name here
+# if a new Designer fails with "manifest definition does not match" on another System.* assembly.
+FRAMEWORK_OVERRIDES = ("System.Runtime.Serialization.Formatters",)
 QSC_ROOTS = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "QSC",
              Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "QSC"]
 
@@ -96,7 +100,7 @@ def file_designer_version(path: str | Path) -> str | None:
 
 def pick(version: str | None = None, for_file: str | Path | None = None) -> Install:
     """Choose an install: an explicit version prefix ('10.3'), else QSYS_DESIGNER_DIR, else the one
-    matching the file's saving version (major.minor), else the newest."""
+    matching the file's saving version (major.minor), else the closest newer one, else the newest."""
     found = installs()
     if not found:
         raise HelperError("No Q-SYS Designer installation found. Install Designer, or set QSYS_DESIGNER_DIR "
@@ -114,7 +118,16 @@ def pick(version: str | None = None, for_file: str | Path | None = None) -> Inst
             for i in found:
                 if i.short == ".".join(fv.split(".")[:2]):
                     return i
+            # else the closest newer install: newest Designers refuse formats older than 9.0
+            newer = [i for i in found if _vkey(i.version) > _vkey(fv)]
+            if newer:
+                return newer[-1]
     return found[0]
+
+
+def can_build(inst: Install) -> bool:
+    """Designer 9.0 opens and reads designs (the only way to read pre-9.0 files) but lacks APIs build uses."""
+    return _vkey(inst.version) >= (9, 1)
 
 
 def _sources() -> dict[str, str]:
@@ -136,7 +149,8 @@ def _net8_helper(inst: Install) -> Path:
     designer_cfg = json.loads((inst.folder / "Q-Sys Designer.runtimeconfig.json").read_text(encoding="utf-8-sig"))
     opts = designer_cfg.get("runtimeOptions", {})
     frameworks = opts.get("frameworks") or [opts["framework"]]
-    digest = hashlib.sha256((inst.version + (pkg / "qhelper.dll").read_bytes().hex()[:4096] + json.dumps(frameworks)).encode()).hexdigest()[:12]
+    digest = hashlib.sha256((inst.version + hashlib.sha256((pkg / "qhelper.dll").read_bytes()).hexdigest()
+                             + json.dumps(frameworks) + json.dumps(FRAMEWORK_OVERRIDES)).encode()).hexdigest()[:12]
     out_dir = cache_dir() / "helper" / f"{inst.version}-net-{digest}"
     exe = out_dir / "qhelper.exe"
     if exe.is_file():
@@ -148,7 +162,31 @@ def _net8_helper(inst: Install) -> Path:
     cfg = {"runtimeOptions": {"tfm": opts.get("tfm", "net8.0"), "frameworks": frameworks,
                               "configProperties": {"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization": True}}}
     (out_dir / "qhelper.runtimeconfig.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    _use_designer_overrides(inst, pkg, out_dir)
     return exe
+
+
+def _use_designer_overrides(inst: Install, pkg: Path, out_dir: Path) -> None:
+    """Designer can ship a newer copy of a framework assembly and declare it in its deps.json (10.5:
+    System.Runtime.Serialization.Formatters 10.0.0.0, where .NET 10 only has an 8.1.0.0 stub). Without
+    the same declaration the helper's runtime keeps the stub and refuses Designer's copy."""
+    designer_deps = inst.folder / "Q-Sys Designer.deps.json"
+    if not designer_deps.is_file():
+        return
+    # the entry can sit under the RID-specific target (".NETCoreApp,Version=v10.0/win-x64")
+    libs = {k: v for t in json.loads(designer_deps.read_text(encoding="utf-8-sig"))["targets"].values() for k, v in t.items()}
+    deps = json.loads((pkg / "qhelper.deps.json").read_text(encoding="utf-8-sig"))
+    target = next(iter(deps["targets"].values()))
+    for key, lib in libs.items():
+        if key.split("/")[0] not in FRAMEWORK_OVERRIDES:
+            continue
+        for asset, versions in lib.get("runtime", {}).items():
+            dll = inst.folder / Path(asset).name
+            if dll.is_file():
+                (out_dir / dll.name).write_bytes(dll.read_bytes())
+                target[key] = {"runtime": {dll.name: versions}}
+                deps["libraries"][key] = {"type": "project", "serviceable": False, "sha512": ""}
+    (out_dir / "qhelper.deps.json").write_text(json.dumps(deps, indent=2), encoding="utf-8")
 
 
 def helper_exe(inst: Install) -> Path:
@@ -160,6 +198,7 @@ def helper_exe(inst: Install) -> Path:
     out_dir = cache_dir() / "helper" / f"{inst.version}-{digest}"
     exe = out_dir / "qhelper.exe"
     if exe.is_file():
+        _copy_speaker_library(inst, out_dir)
         return exe
     if not CSC.is_file():
         raise HelperError(f"The .NET Framework 4 C# compiler was not found at {CSC}")
@@ -171,10 +210,19 @@ def helper_exe(inst: Install) -> Path:
            f"/r:{inst.exe}", f"/r:{inst.folder / 'Newtonsoft.Json.dll'}",
            f"/r:{wpf / 'WindowsBase.dll'}", f"/r:{wpf / 'PresentationCore.dll'}", f"/r:{wpf / 'PresentationFramework.dll'}",
            "/r:System.Xaml.dll", "/r:System.Core.dll", "/r:System.dll"] + [str(out_dir / n) for n in HELPER_SOURCES]
-    r = subprocess.run(cmd, capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
     if r.returncode != 0 or not exe.is_file():
         raise HelperError(f"Compiling the helper against Designer {inst.version} failed:\n{r.stdout}\n{r.stderr}")
+    _copy_speaker_library(inst, out_dir)
     return exe
+
+
+def _copy_speaker_library(inst: Install, out_dir: Path) -> None:
+    """Designer 9.x reads its Lua speaker definitions from LPD\\ next to the running exe. Copy (a few MB)
+    rather than link, so clearing the cache can never reach into Program Files."""
+    src, dst = inst.folder / "LPD", out_dir / "LPD"
+    if src.is_dir() and not dst.exists():
+        shutil.copytree(src, dst)
 
 
 def run(request: dict, inst: Install | None = None, timeout: float = 300) -> dict:
@@ -185,7 +233,7 @@ def run(request: dict, inst: Install | None = None, timeout: float = 300) -> dic
         req, resp = Path(tmp) / "request.json", Path(tmp) / "response.json"
         req.write_text(json.dumps(request), encoding="utf-8")
         try:
-            r = subprocess.run([str(exe), str(inst.folder), str(req), str(resp)], capture_output=True, text=True,
+            r = subprocess.run([str(exe), str(inst.folder), str(req), str(resp)], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                timeout=timeout, cwd=tmp, creationflags=subprocess.CREATE_NO_WINDOW)
         except subprocess.TimeoutExpired as e:
             raise HelperError(f"Helper timed out after {timeout:.0f} s ({request.get('command')})") from e

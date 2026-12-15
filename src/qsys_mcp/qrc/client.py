@@ -56,7 +56,8 @@ class QrcClient:
         await writer.drain()
         while True:
             raw = await asyncio.wait_for(reader.readuntil(b"\0"), self.timeout)
-            resp = json.loads(raw[:-1])
+            # a control string can carry non-UTF-8 bytes (e.g. a socket error text from a French Windows emulator)
+            resp = json.loads(raw[:-1].decode("utf-8", errors="replace"))
             if resp.get("id") != msg_id:
                 continue  # unsolicited notification (e.g. EngineStatus)
             if "error" in resp:

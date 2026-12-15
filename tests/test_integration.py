@@ -10,10 +10,11 @@ from qsys_mcp import designs, headless
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 INSTALLS = headless.installs()
+BUILDERS = [i for i in INSTALLS if headless.can_build(i)]
 
 
 @pytest.mark.skipif(not INSTALLS, reason="Q-SYS Designer is not installed")
-@pytest.mark.parametrize("inst", INSTALLS, ids=[i.version for i in INSTALLS])
+@pytest.mark.parametrize("inst", BUILDERS, ids=[i.version for i in BUILDERS])
 def test_boardroom_build_read_check(inst, tmp_path):
     spec = json.loads((EXAMPLES / "boardroom.json").read_text(encoding="utf-8"))
     rules = json.loads((EXAMPLES / "boardroom_checks.json").read_text(encoding="utf-8"))
