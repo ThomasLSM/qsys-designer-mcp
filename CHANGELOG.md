@@ -7,6 +7,7 @@
 - Designer 9.0 is supported for reading (`read_design`, `check_design`); `build_design` refuses it with a clear message, and `check_setup` reports it as read only.
 - Designer 9.0 opens designs with speaker blocks: the helper now gets Designer's Lua speaker library (`LPD`).
 - Designs whose path is 240+ characters are read from a temporary copy, since Designer 9.x can't open them.
+- QRC replies with non-UTF-8 bytes in a control string (e.g. a socket error from a French Windows emulator) are decoded with replacement instead of failing.
 - Helper output with accented characters (French Windows) no longer crashes the reader thread.
 
 ## 0.1.1 (2026-12-04)

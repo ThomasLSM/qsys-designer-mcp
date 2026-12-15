@@ -69,3 +69,17 @@ async def test_error_and_logon():
 async def test_unreachable():
     with pytest.raises(QrcError, match="Cannot reach"):
         await QrcClient(port=1, timeout=1).status()
+
+
+@pytest.mark.asyncio
+async def test_non_utf8_control_string_is_replaced():
+    async def on_conn(reader, writer):
+        msg = json.loads((await reader.readuntil(b"\0"))[:-1])
+        # 0xfb: a cp1252 byte, as in a socket error text from a French Windows emulator
+        writer.write(b'{"jsonrpc":"2.0","id":%d,"result":{"Controls":[{"Name":"Statut","String":"ferm\xfbe"}]}}\0' % msg["id"])
+        await writer.drain()
+
+    server = await asyncio.start_server(on_conn, "127.0.0.1", 0)
+    async with server:
+        res = await QrcClient(port=server.sockets[0].getsockname()[1]).get("X", ["Statut"])
+    assert res["Controls"][0]["String"] == "ferm�e"
