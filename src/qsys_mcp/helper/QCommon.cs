@@ -35,6 +35,20 @@ static class Q
         if (System.Windows.Application.Current == null) new System.Windows.Application();
         typeof(System.Windows.Application).GetField("_resourceAssembly", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, Asm);
         LoadExtensions();
+        InitSpeakers();
+    }
+
+    // Designer 9.0 loads its Lua speaker library at startup only, from LPD\ next to the running exe
+    // (headless.py copies it into the helper folder); without it any design with a speaker block throws
+    // NullReferenceException in LuaSpeakerManager.UpdateComponent while opening.
+    static void InitSpeakers()
+    {
+        var mgr = Asm.GetType("QSC.QSys.Design.Inventory.LuaSpeakerManager");
+        var speakers = mgr == null ? null : mgr.GetField("_Speakers", All);
+        var init = mgr == null ? null : mgr.GetMethod("Init", All, null, Type.EmptyTypes, null);
+        if (speakers == null || init == null) return;
+        var known = speakers.GetValue(null) as ICollection;
+        if (known == null || known.Count == 0) init.Invoke(null, null);
     }
 
     // Designer registers its built-in "extension" devices (Attero Tech *.qplug) at startup; without them
@@ -104,8 +118,16 @@ static class Q
         var fio = T("QSC.QSys.Design.FileIO");
         var load = fio.GetMethods(All).First(m => m.Name == "Load" && m.GetParameters()[0].ParameterType == typeof(string));
         var doc = load.Invoke(null, new object[] { path, null });
-        Call(fio, "InitRoot", doc, path, false);
+        InitRoot(doc, path);
         return doc;
+    }
+
+    // InitRoot(root, fileName) in Designer 9.0; (root, fileName, loadFromCore) from 9.x onwards
+    public static void InitRoot(object doc, string path)
+    {
+        var mi = T("QSC.QSys.Design.FileIO").GetMethods(All).Where(m => m.Name == "InitRoot")
+            .OrderByDescending(m => m.GetParameters().Length).First();
+        mi.Invoke(null, mi.GetParameters().Length == 3 ? new object[] { doc, path, false } : new object[] { doc, path });
     }
 
     // ---- components -------------------------------------------------------------

@@ -88,3 +88,15 @@ def test_check_flags_missing_positions():
     d["components"][0]["values"] = {"gain": {"value": -6, "position": None}}
     r = designs.check(d)
     assert not next(x for x in r["results"] if x["check"] == "every stored value has a position")["pass"]
+
+
+def test_read_long_path_uses_a_copy(monkeypatch, tmp_path):
+    from qsys_mcp import headless
+    f = tmp_path / "long.qsys"
+    f.write_bytes(b"Q-Sys Designer, Version=9.13.1.0, Culture=neutral")
+    seen = {}
+    monkeypatch.setattr(headless, "pick", lambda *a, **k: None)
+    monkeypatch.setattr(headless, "run", lambda req, inst: seen.update(req) or {"path": req["path"]})
+    monkeypatch.setattr(designs, "DIRECT_PATH_MAX", 0)
+    out = designs.read(str(f))
+    assert seen["path"] != str(f) and out["path"] == str(f) and out["saved_by"] == "9.13.1.0"

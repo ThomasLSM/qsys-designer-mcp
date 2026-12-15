@@ -23,6 +23,15 @@ def test_pick_newest_explicit_and_by_file(monkeypatch, tmp_path):
         headless.pick("8.4")
 
 
+def test_pick_closest_newer_for_versions_not_installed(monkeypatch, tmp_path):
+    fake_installs(monkeypatch, ["9.0.0.0", "9.13.1.0", "10.5.2.0"])
+    for saved, expected in [("8.4.0.0", "9.0.0.0"), ("9.4.0.0", "9.13.1.0"), ("11.0.0.0", "10.5.2.0")]:
+        f = tmp_path / f"{saved}.qsys"
+        f.write_bytes(f"Q-Sys Designer, Version={saved}, Culture=neutral".encode())
+        assert headless.pick(for_file=f).version == expected
+    assert not headless.can_build(headless.pick("9.0")) and headless.can_build(headless.pick("9.13"))
+
+
 def test_pick_with_nothing_installed(monkeypatch):
     fake_installs(monkeypatch, [])
     with pytest.raises(headless.HelperError, match="No Q-SYS Designer"):
